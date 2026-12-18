@@ -605,3 +605,59 @@
 .sofia-preview-panel {
   border-radius: 12px;
 }
+
+/* Loading and error states shown instead of the SDK until everything it needs has loaded */
+.sdk-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px 16px;
+  color: #4b5563;
+  font-size: 14px;
+}
+
+.sdk-error {
+  padding: 20px;
+  margin: 16px;
+  background: #fef2f2;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  color: #991b1b;
+}
+
+.sdk-error p {
+  margin: 8px 0 0;
+}
+
+.sdk-error .btn {
+  margin-top: 12px;
+}
+
+.spinner {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spinner-rotate 0.8s linear infinite;
+}
+
+.spinner-inline {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+}
+
+@keyframes spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}

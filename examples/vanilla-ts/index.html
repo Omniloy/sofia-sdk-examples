@@ -39,7 +39,8 @@
           <h3>SDK Runtime Controls</h3>
           <div class="controls">
             <button id="toggle-open-btn" class="btn btn-primary">
-              <span id="toggle-text">Close Sofia SDK</span>
+              <span id="toggle-spinner" class="spinner spinner-inline" aria-hidden="true" hidden></span>
+              <span id="toggle-text">Open Sofia SDK</span>
             </button>
             <button id="see-report-btn" class="btn btn-secondary" disabled>
               Get Last Report
@@ -51,6 +52,10 @@
         <div class="control-group">
           <h3>SDK State Monitor</h3>
           <div class="status-grid">
+            <div class="status-item">
+              <span class="status-label">Loading:</span>
+              <span class="status-value neutral" id="loading-status">Loading…</span>
+            </div>
             <div class="status-item">
               <span class="status-label">Component Mounted:</span>
               <span class="status-value" id="component-status">No</span>

@@ -4,9 +4,35 @@ import type { SdkEvent } from "../types";
 // How many SDK events the dev console keeps on screen.
 const MAX_EVENT_LOG = 50;
 
+// How long to wait for the <sofia-sdk> element to be registered (main.ts)
+// before reporting an error.
+const SDK_ELEMENT_TIMEOUT_MS = 10000;
+
+/** Loading state of everything the SDK needs. */
+type SdkStatus = 'loading' | 'ready' | 'error';
+
+/** An error about the credentials, so the banner can say who provides them. */
+class ConfigError extends Error {}
+
 export class SofIA {
   // Component state
   private isOpen = true;
+  // The <sofia-sdk> element only exists while this is 'ready': mountComponent()
+  // creates it, configures it and only then adds it to the page.
+  private sdkStatus: SdkStatus = 'loading';
+  private sdkError = '';
+  // The user clicked "Open" before everything was loaded: open as soon as it is.
+  private openRequested = false;
+  // Identifies the current loadSdk() call, so one that was replaced (Retry,
+  // destroy) does not mount anything when its requests finish.
+  private loadRun = 0;
+  // Dev console only: the template / patient data were edited by hand, so
+  // "Retry" keeps them instead of replacing them with the loaded ones.
+  private templateEdited = false;
+  private patientDataEdited = false;
+  private templateIdEdited = false;
+  // Only for this example: delay of the simulated patient data request.
+  private simulatedPatientDataDelayMs = 0;
   private component: HTMLElementTagNameMap['sofia-sdk'] | null = null;
   private componentInitialized = false;
   private reports: unknown[] = [];
@@ -37,13 +63,65 @@ export class SofIA {
   private eventListenerCleanups: Array<() => void> = [];
 
   async init() {
-    await this.loadConfig();
-    this.validateConfig();
     this.setupEventListeners();
-    await this.setupComponent();
+    await this.loadSdk();
+  }
+
+  /**
+   * Load everything the SDK needs and only then mount it:
+   *   1. the <sofia-sdk> element  2. the configuration  3. the patient data  4. the template
+   * If any of them fails nothing is mounted, the error is shown and the user
+   * can retry. Also bound to the "Retry" button.
+   */
+  async loadSdk() {
+    const run = ++this.loadRun;
+    this.sdkStatus = 'loading';
+    this.sdkError = '';
+    // The next attempt mounts a new element
+    this.unmountComponent();
+    this.renderLoading();
+    this.updateUI();
+
+    try {
+      const [, , template] = await Promise.all([
+        this.waitForSdkElement(),
+        this.loadConfig(),
+        this.loadTemplate(),
+      ]);
+      const patientData = await this.loadPatientData();
+      if (run !== this.loadRun) return;
+
+      // Dev console only: values edited by hand survive a retry
+      if (!this.templateEdited) this.template = template;
+      if (!this.patientDataEdited) this.patientData = patientData;
+
+      // The user asked to open it while it was loading
+      if (this.openRequested) {
+        this.isOpen = true;
+        this.openRequested = false;
+      }
+
+      // Everything is here: configure the element and add it to the page
+      this.mountComponent();
+      this.sdkStatus = 'ready';
+    } catch (e) {
+      if (run !== this.loadRun) return;
+      console.error('Error loading the Sofia SDK:', e);
+      this.unmountComponent();
+      this.openRequested = false;
+      this.sdkError = e instanceof Error ? e.message : 'Could not load the Sofia SDK.';
+      this.sdkStatus = 'error';
+      this.renderError(this.sdkError, e instanceof ConfigError);
+    }
     this.updateUI();
   }
 
+  /**
+   * Check the configuration before mounting: no placeholder credentials and no
+   * missing required value. Never mount the component with an empty or
+   * undefined apikey / userid / patientid — `setAttribute('apikey', undefined)`
+   * writes the text "undefined" and the SDK cannot recover from it.
+   */
   private validateConfig() {
     // baseUrl is optional (auto-resolved for many keys), so it is not validated here.
     const placeholders = ['YOUR_API_KEY', 'YOUR_DEFAULT_USER_ID', 'YOUR_DEFAULT_PATIENT_ID', 'YOUR_TEMPLATE_ID'];
@@ -53,16 +131,14 @@ export class SofIA {
 
     if (invalid.length > 0) {
       const fields = invalid.map(([key]) => key).join(', ');
-      const message = `⚠️ Sofia SDK Configuration Error: Placeholder values detected for: ${fields}. Copy public/assets/environment.example.json to public/assets/environment.json and replace placeholder values with your actual credentials. Contact enrique.alcazar@omniloy.com to obtain credentials.`;
-      console.error(message);
+      throw new ConfigError(`Placeholder credentials detected for: ${fields}. Copy public/assets/environment.example.json to public/assets/environment.json and replace placeholder values with your credentials.`);
+    }
 
-      const container = document.getElementById('sofia-container');
-      if (container) {
-        const errorDiv = document.createElement('div');
-        errorDiv.style.cssText = 'padding:20px;margin:16px;background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;color:#991b1b;font-family:system-ui,sans-serif;';
-        errorDiv.innerHTML = `<strong>Configuration Error</strong><p style="margin:8px 0 0">Placeholder credentials detected for: <code>${fields}</code></p><p style="margin:8px 0 0">Copy <code>public/assets/environment.example.json</code> to <code>public/assets/environment.json</code> and replace placeholder values with your credentials.</p><p style="margin:8px 0 0">Contact <a href="mailto:enrique.alcazar@omniloy.com">enrique.alcazar@omniloy.com</a> to obtain credentials.</p>`;
-        container.appendChild(errorDiv);
-      }
+    const missing = (['apiKey', 'userId', 'patientId'] as const).filter(
+      (key) => typeof this.config[key] !== 'string' || this.config[key].trim() === ''
+    );
+    if (missing.length > 0) {
+      throw new ConfigError(`Missing required configuration: ${missing.join(', ')}.`);
     }
   }
 
@@ -71,43 +147,86 @@ export class SofIA {
     this.eventListenerCleanups.forEach(cleanup => cleanup());
     this.eventListenerCleanups = [];
 
-    const container = document.getElementById('sofia-container');
-    if (container) container.replaceChildren();
-    this.component = null;
-    this.componentInitialized = false;
+    // Any loadSdk() still waiting for its requests must not mount anything
+    this.loadRun++;
+    this.unmountComponent();
     this.reports = [];
-    this.getLastReportFn = null;
     this.sdkEvents = [];
     this.sdkEventCount = 0;
   }
 
+  /**
+   * 1 of 4 — the <sofia-sdk> element is registered (main.ts does it).
+   */
+  private async waitForSdkElement() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`Sofia SDK custom element not registered within ${SDK_ELEMENT_TIMEOUT_MS / 1000}s. Ensure @omniloy/sofia-sdk is installed and imported.`)),
+        SDK_ELEMENT_TIMEOUT_MS
+      );
+    });
+    try {
+      await Promise.race([customElements.whenDefined('sofia-sdk'), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * 2 of 4 — the configuration (API key, base URL, user and patient ids).
+   * In a real EMR this is the request to your own backend.
+   */
   private async loadConfig() {
+    let envData: any;
     try {
       const response = await fetch('/assets/environment.json');
-      if (response.ok) {
-        const envData = await response.json();
-
-        // Update config from environment.json structure
-        if (envData.sdk) {
-          this.config = {
-            ...this.config,
-            baseUrl: envData.sdk.baseUrl ?? this.config.baseUrl,
-            apiKey: envData.sdk.apiKey || this.config.apiKey,
-            patientId: envData.sdk.patientId || envData.sdk.defaultPatientId || this.config.patientId,
-            userId: envData.sdk.userId || envData.sdk.defaultUserId || this.config.userId,
-            templateId: envData.sdk.templateId || this.config.templateId,
-            userMedicalSpecialty: envData.sdk.userMedicalSpecialty || this.config.userMedicalSpecialty,
-            hisVersion: envData.sdk.hisVersion || this.config.hisVersion,
-            language: envData.sdk.language || this.config.language,
-            isOpen: envData.sdk.isOpen ?? this.config.isOpen
-          };
-
-          this.debug = envData.sdk.debug ?? false;
-        }
-      }
-    } catch (e) {
-      console.warn('Could not load environment.json, using defaults');
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      envData = await response.json();
+    } catch {
+      throw new ConfigError('Could not load /assets/environment.json. Copy public/assets/environment.example.json to public/assets/environment.json and add your credentials.');
     }
+
+    // Update config from environment.json structure
+    const sdk = envData?.sdk ?? {};
+    this.config = {
+      ...DEFAULT_CONFIG,
+      baseUrl: sdk.baseUrl ?? DEFAULT_CONFIG.baseUrl,
+      apiKey: sdk.apiKey || DEFAULT_CONFIG.apiKey,
+      patientId: sdk.patientId || sdk.defaultPatientId || DEFAULT_CONFIG.patientId,
+      userId: sdk.userId || sdk.defaultUserId || DEFAULT_CONFIG.userId,
+      // Kept when it was changed in the dev console
+      templateId: this.templateIdEdited ? this.config.templateId : sdk.templateId || DEFAULT_CONFIG.templateId,
+      userMedicalSpecialty: sdk.userMedicalSpecialty || DEFAULT_CONFIG.userMedicalSpecialty,
+      hisVersion: sdk.hisVersion || DEFAULT_CONFIG.hisVersion,
+      language: sdk.language || DEFAULT_CONFIG.language,
+      isOpen: sdk.isOpen ?? DEFAULT_CONFIG.isOpen
+    };
+    this.isOpen = this.config.isOpen;
+    this.debug = sdk.debug ?? false;
+    this.simulatedPatientDataDelayMs = Number(envData?.simulatedPatientDataDelayMs) || 0;
+
+    this.validateConfig();
+  }
+
+  /**
+   * 3 of 4 — the patient data. In a real EMR this is one or several requests
+   * for the chart (history, allergies, labs…); resolve only when ALL of them
+   * have finished. Here it is simulated with a delay
+   * (`simulatedPatientDataDelayMs` in environment.json) so the loading state
+   * can be seen.
+   */
+  private async loadPatientData() {
+    await new Promise((resolve) => setTimeout(resolve, this.simulatedPatientDataDelayMs));
+    return { ...DEFAULT_PATIENT_DATA };
+  }
+
+  /**
+   * 4 of 4 — the template. Here it is a constant; in a real EMR that requests
+   * it, await that request so the component waits for it too.
+   */
+  private async loadTemplate() {
+    return { ...TEMPLATE_CONFIG };
   }
 
   private setupEventListeners() {
@@ -132,30 +251,74 @@ export class SofIA {
     track('clear-events-btn', 'click', () => this.clearSdkEvents());
   }
 
-  private async setupComponent() {
-    const timeout = (ms: number) => new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`Sofia SDK custom element not registered within ${ms / 1000}s. Ensure @omniloy/sofia-sdk is installed and imported.`)), ms)
-    );
-
-    try {
-      await Promise.race([customElements.whenDefined('sofia-sdk'), timeout(10000)]);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : 'Sofia SDK failed to load';
-      console.error(message);
-      const container = document.getElementById('sofia-container');
-      if (container) {
-        const errorDiv = document.createElement('div');
-        errorDiv.style.cssText = 'padding:20px;margin:16px;background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;color:#991b1b;font-family:system-ui,sans-serif;';
-        errorDiv.innerHTML = `<strong>SDK Load Error</strong><p style="margin:8px 0 0">${message}</p>`;
-        container.appendChild(errorDiv);
-      }
-      return;
-    }
-
+  /** Shown in the container while everything loads. */
+  private renderLoading() {
     const container = document.getElementById('sofia-container');
     if (!container) return;
 
-    container.replaceChildren();
+    const loading = document.createElement('div');
+    loading.className = 'sdk-loading';
+    loading.setAttribute('role', 'status');
+    loading.setAttribute('aria-live', 'polite');
+    const spinner = document.createElement('span');
+    spinner.className = 'spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.textContent = 'Loading configuration and patient data…';
+    loading.append(spinner, text);
+    container.replaceChildren(loading);
+  }
+
+  /** Shown in the container when loading failed: nothing is mounted. */
+  private renderError(message: string, isConfigError: boolean) {
+    const container = document.getElementById('sofia-container');
+    if (!container) return;
+
+    const error = document.createElement('div');
+    error.className = 'sdk-error';
+    error.setAttribute('role', 'alert');
+    const title = document.createElement('strong');
+    title.textContent = 'Sofia SDK could not be loaded';
+    const detail = document.createElement('p');
+    detail.textContent = message;
+    error.append(title, detail);
+
+    if (isConfigError) {
+      const contact = document.createElement('p');
+      const link = document.createElement('a');
+      link.href = 'mailto:enrique.alcazar@omniloy.com';
+      link.textContent = 'enrique.alcazar@omniloy.com';
+      contact.append('Contact ', link, ' to obtain credentials.');
+      error.append(contact);
+    }
+
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn btn-outline';
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', () => this.loadSdk(), { once: true });
+    error.append(retry);
+
+    container.replaceChildren(error);
+  }
+
+  /** Remove the <sofia-sdk> element (before loading again, or after an error). */
+  private unmountComponent() {
+    const container = document.getElementById('sofia-container');
+    if (container) container.replaceChildren();
+    this.component = null;
+    this.componentInitialized = false;
+    this.getLastReportFn = null;
+  }
+
+  /**
+   * Create the <sofia-sdk> element, configure it and only then add it to the
+   * page, so the SDK never starts with missing attributes or callbacks.
+   * loadSdk() calls it once everything the SDK needs has loaded.
+   */
+  private mountComponent() {
+    const container = document.getElementById('sofia-container');
+    if (!container) throw new Error('The Sofia SDK container (#sofia-container) was not found.');
 
     // ===== SDK INTEGRATION START =====
     // Minimal code needed to integrate the Sofia SDK web component.
@@ -166,8 +329,11 @@ export class SofIA {
     // 1. Set required attributes
     component.setAttribute('apikey', this.config.apiKey);
     component.setAttribute('userid', this.config.userId);
+    // loadSdk() already checked that apiKey, userId and patientId have a value.
     component.setAttribute('patientid', this.config.patientId);
-    component.setAttribute('templateid', this.config.templateId);
+    if (this.config.templateId) {
+      component.setAttribute('templateid', this.config.templateId);
+    }
     component.setAttribute('template', JSON.stringify(this.template));
 
     // baseurl is optional; set it only when configured (Omniloy tells you if your key needs it).
@@ -263,17 +429,29 @@ export class SofIA {
       this.updateUI();
     };
 
-    // 5. Mount the component
-    container.appendChild(component);
+    // 5. Mount the component — last, so it reaches the page already configured
+    container.replaceChildren(component);
 
     // ===== SDK INTEGRATION END =====
 
     this.component = component;
     this.componentInitialized = true;
-    this.updateUI();
   }
 
   private updateUI() {
+    // Update loading status
+    const loadingStatus = document.getElementById('loading-status');
+    if (loadingStatus) {
+      const labels: Record<SdkStatus, [string, string]> = {
+        loading: ['Loading…', 'neutral'],
+        ready: ['Ready', 'success'],
+        error: ['Error', 'error'],
+      };
+      const [label, className] = labels[this.sdkStatus];
+      loadingStatus.textContent = label;
+      loadingStatus.className = `status-value ${className}`;
+    }
+
     // Update component status
     const componentStatus = document.getElementById('component-status');
     if (componentStatus) {
@@ -316,9 +494,20 @@ export class SofIA {
     }
 
     // Update toggle button text
+    // Clicking while it loads does not fail: the button shows a spinner and
+    // the SDK opens as soon as it is ready.
+    const toggleBtn = document.getElementById('toggle-open-btn') as HTMLButtonElement | null;
     const toggleText = document.getElementById('toggle-text');
+    const toggleSpinner = document.getElementById('toggle-spinner');
     if (toggleText) {
-      toggleText.textContent = this.isOpen ? 'Close Sofia SDK' : 'Open Sofia SDK';
+      toggleText.textContent = this.openRequested
+        ? 'Opening Sofia SDK…'
+        : this.sdkStatus === 'ready' && this.isOpen ? 'Close Sofia SDK' : 'Open Sofia SDK';
+    }
+    if (toggleSpinner) toggleSpinner.hidden = !this.openRequested;
+    if (toggleBtn) {
+      toggleBtn.disabled = this.sdkStatus === 'error' || this.openRequested;
+      toggleBtn.setAttribute('aria-busy', String(this.openRequested));
     }
 
     // Update get report button state
@@ -357,6 +546,15 @@ export class SofIA {
   }
 
   private toggleIsOpen() {
+    // Clicked before the configuration and the patient data arrived: remember
+    // it (the button shows a spinner) and open once everything is loaded.
+    if (this.sdkStatus === 'loading') {
+      this.openRequested = true;
+      this.updateUI();
+      return;
+    }
+    if (this.sdkStatus !== 'ready') return;
+
     this.isOpen = !this.isOpen;
     if (this.component) {
       this.component.setAttribute('isopen', this.isOpen.toString());
@@ -407,6 +605,7 @@ export class SofIA {
     const input = document.getElementById('templateid-input') as HTMLInputElement;
     if (input && input.value.trim()) {
       this.config.templateId = input.value.trim();
+      this.templateIdEdited = true;
       if (this.component) {
         this.component.setAttribute('templateid', this.config.templateId);
       }
@@ -530,6 +729,7 @@ export class SofIA {
 
     try {
       this.template = JSON.parse(this.templateString);
+      this.templateEdited = true;
       this.updateComponentTemplate();
       this.toggleTemplateEditor();
       this.updateUI();
@@ -625,6 +825,7 @@ export class SofIA {
 
     try {
       this.patientData = JSON.parse(this.patientDataString);
+      this.patientDataEdited = true;
       this.updateComponentPatientData();
       this.togglePatientDataEditor();
       this.updateUI();
@@ -651,6 +852,8 @@ export class SofIA {
   public getComponentState() {
     return {
       isOpen: this.isOpen,
+      sdkStatus: this.sdkStatus,
+      sdkError: this.sdkError,
       componentInitialized: this.componentInitialized,
       hasReportHandler: !!this.getLastReportFn,
       reportCount: this.reports.length,
