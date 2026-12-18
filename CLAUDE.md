@@ -19,6 +19,8 @@ Each example is independent (no monorepo workspaces). Always `cd` into the examp
 
 Angular also has `npm test` (Karma). The other examples have no test suites.
 
+CI (`.github/workflows/examples.yml`) runs `npm ci && npm run build` on Linux for `vanilla-ts`, `react` and `angular` on every pull request. Lockfiles must resolve on Linux too: keep every platform's optional packages (`@rollup/rollup-*`, `@esbuild/*`) in `package-lock.json`.
+
 Root-level scripts (run from repo root):
 - `npm run security` — runs both Trivy vulnerability scan and GitLeaks secret detection
 
