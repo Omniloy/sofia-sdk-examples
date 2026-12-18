@@ -30,8 +30,11 @@ cp .env.example .env
 VITE_API_KEY='your-api-key'
 VITE_BASE_URL='https://api.example.com/v1'
 VITE_DEBUG=true
+VITE_SIMULATED_PATIENT_DATA_DELAY_MS=1500
 ```
 
+> **`VITE_SIMULATED_PATIENT_DATA_DELAY_MS`** only exists in this example: it delays the (simulated) patient data request so you can see the loading state described in [Wait before mounting](#wait-before-mounting-loading-state). Set it to `0` to load immediately.
+>
 > **Important**: Replace placeholder values with actual credentials provided by Omniloy. The `wssurl` prop is no longer used — the transcription WebSocket URL is provided automatically by the settings API (deprecated and ignored since SDK 1.0.7).
 
 ### Installation & Run
@@ -131,6 +134,55 @@ const handleSetGetLastReport = useCallback((fn: () => Promise<unknown>) => {
   // Store fn — call `await fn()` to retrieve the last report
 }, []);
 ```
+
+## Wait before mounting (loading state)
+
+In a real EMR the values the SDK needs arrive from requests that finish at different times. Mount the component only when **all** of them have finished:
+
+| Wait for | Why |
+|----------|-----|
+| The configuration: `apikey`, `userid`, `patientid` (and `baseurl` if your key needs it) | With an empty or `undefined` value the SDK cannot connect |
+| The patient data, from every request that builds it | A component mounted before it sends messages and notes with no patient context |
+| The template, if you load it with a request | Notes would be generated without it |
+
+The loading effect in `src/App.tsx` does this:
+
+```tsx
+const [sdkStatus, setSdkStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+
+useEffect(() => {
+  let cancelled = false;
+  (async () => {
+    try {
+      const [, loadedTemplate] = await Promise.all([loadConfig(), loadTemplate()]);
+      const loadedPatientData = await loadPatientData();
+      if (cancelled) return;
+      setTemplate(loadedTemplate);
+      setPatientData(loadedPatientData);
+      setSdkStatus('ready');          // <Omniscribe> is rendered now, with all its props
+    } catch (error) {
+      if (cancelled) return;
+      setSdkError(error.message);
+      setSdkStatus('error');          // nothing is rendered; "Retry" runs the effect again
+    }
+  })();
+  return () => { cancelled = true; };
+}, [loadAttempt]);
+```
+
+```tsx
+{sdkStatus === 'loading' && <div role="status"><span className="spinner" /> Loading…</div>}
+{sdkStatus === 'error' && <div role="alert">{sdkError} <button onClick={handleRetry}>Retry</button></div>}
+{sdkStatus === 'ready' && <Omniscribe apikey={config.apiKey} patientdata={patientData} /* … */ />}
+```
+
+Rules the example follows:
+
+- **Do not wait by time.** A delay does not tell you the data arrived. Wait for the promises of your requests.
+- **Never pass a value that is missing.** Validate the configuration first; if something is missing, show an error instead of mounting.
+- **A click before it is ready must not fail.** The "Open Sofia SDK" button remembers the click, shows a spinner and opens the widget when loading ends.
+- **If loading fails, nothing stays mounted.** "Retry" loads everything again and mounts a new component.
+- **Patient data is not a one-time value.** Send it again whenever it changes; the SDK uses the latest value for the next message or note.
 
 ## Props
 
@@ -246,7 +298,8 @@ Full details in the [root README](../../README.md#compliance-features-driven-by-
 ## Development Features
 
 - **Runtime Controls**: Open/Close SDK, get reports
-- **State Monitor**: Real-time SDK state, reports received and SDK event count
+- **Loading State**: Spinner while the configuration, the template and the patient data load; error with retry if any of them fails
+- **State Monitor**: Loading status, real-time SDK state, reports received and SDK event count
 - **SDK Events**: Live log of the activity events delivered to `onEvent`
 - **Template Editor**: Live JSON editing with validation
 - **Template ID Input**: Set the template identifier

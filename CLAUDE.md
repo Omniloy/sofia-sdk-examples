@@ -28,16 +28,26 @@ Root-level scripts (run from repo root):
 
 Three examples integrate the `<sofia-sdk>` web component; the React example uses the SDK's React build:
 
-- **vanilla-ts**: ES6 class (`SofIA`) in `src/components/SofIA.ts` manages the component lifecycle. Config loaded via `fetch('/assets/environment.json')` at runtime. Vite bundles the SDK.
-- **angular**: Angular standalone component (`OmniscribeDemoComponent`) in `src/app/sofia.component.ts` with `[attr.*]` bindings; callbacks are assigned in `ngAfterViewInit` through a `@ViewChild('sofia')` reference (no `NgZone.run()` — the SDK calls host callbacks back inside Angular's zone). Config imported from `environment.ts`. Angular CLI bundles the SDK.
+- **vanilla-ts**: ES6 class (`SofIA`) in `src/components/SofIA.ts` manages the component lifecycle (`loadSdk()` → `mountComponent()`). Config loaded via `fetch('/assets/environment.json')` at runtime. Vite bundles the SDK.
+- **angular**: Angular standalone component (`OmniscribeDemoComponent`) in `src/app/sofia.component.ts` with `[attr.*]` bindings; the element is behind `*ngIf="sdkStatus === 'ready'"` and callbacks are assigned in `setupCallbacks()` (called by `loadSdk()` right after `*ngIf` renders it) through a `@ViewChild('sofia')` reference (no `NgZone.run()` — the SDK calls host callbacks back inside Angular's zone). Config imported from `environment.ts`. Angular CLI bundles the SDK.
 
 > **Custom element registration (vanilla-ts & angular):** the SDK package ships `"sideEffects": false`, so a bare `import '@omniloy/sofia-sdk'` gets tree-shaken out of production builds and `<sofia-sdk>` never registers. Both bundled examples import the `SofiaSDK` constructor in their entry point and call `customElements.define('sofia-sdk', SofiaSDK)` behind a `customElements.get` guard. A local `src/sofia-sdk.d.ts` declares the module because the package's root `exports` entry has no `types` condition.
-- **angularjs**: AngularJS controller (`MainController`) in `src/app/controllers/MainController.js` with `$scope` bindings. Config loaded via `$http.get('assets/environment.json')`. SDK loaded from CDN via `<script>` tag (pinned to an exact version — currently `@1.1.1`, never `@latest`; no bundler, and no npm dependency on the SDK: `package.json` only has `http-server`). Has a retry mechanism for component initialization (3 attempts).
+- **angularjs**: AngularJS controller (`MainController`) in `src/app/controllers/MainController.js` with `$scope` bindings. Config loaded via `$http.get('assets/environment.json')`. SDK loaded from CDN via `<script>` tag (pinned to an exact version — currently `@1.1.1`, never `@latest`; no bundler, and no npm dependency on the SDK: `package.json` only has `http-server`). The controller creates `<sofia-sdk>` with `document.createElement`, configures it and appends it to `#sofia-mount` (no `ng-if`, no retry-by-delay).
 - **react**: React 19 functional component (`App`) in `src/App.tsx` that renders the `<Omniscribe>` React component from `@omniloy/sofia-sdk/react` (plus `@omniloy/sofia-sdk/react/index.css`) with props and `useState`/`useCallback` — no custom element. Config read from `import.meta.env.VITE_*` (`.env`). Vite bundles the SDK.
 
 ### Configuration Flow
 
 Each example follows: load environment config → create `<sofia-sdk>` element → set HTML attributes (lowercase) → attach three required callbacks → append to DOM.
+
+### Loading State (wait before mounting)
+
+All four examples mount the SDK only after everything it needs has loaded, tracked by `sdkStatus` (`'loading' | 'ready' | 'error'`) — documented in each example README under "Wait before mounting (loading state)":
+
+- `loadSdk()` (the loading `useEffect` in React) waits for the element registration (`customElements.whenDefined`, not in React), the validated configuration, the template and the patient data, then mounts. Never mount with an empty/placeholder `apikey` / `userid` / `patientid`.
+- While loading: spinner in the SDK container. On failure: nothing is mounted, an error banner with a **Retry** button is shown (the Omniloy contact line only for configuration errors).
+- Clicking "Open Sofia SDK" while loading is remembered (`openRequested`, button shows a spinner) and applied when loading ends.
+- Retry keeps the template / patient data edited in the dev console. In AngularJS, a retry after a failed SDK script re-adds the `<script>` tag.
+- The patient data request is simulated with a delay so the state is visible: `simulatedPatientDataDelayMs` in the environment files (`VITE_SIMULATED_PATIENT_DATA_DELAY_MS` in React). It is example-only, not an SDK option.
 
 ### Template Configuration
 
@@ -144,10 +154,10 @@ For AngularJS, copy `src/assets/environment.example.json` to `src/assets/environ
 All four examples must share the same visual design and dev console layout:
 
 1. **Header**: Omniloy logo + "SofIA SDK - [Framework Name]" + link to docs
-2. **Main Area**: `<sofia-sdk>` component
+2. **Main Area**: `<sofia-sdk>` component (a spinner while it loads; an error banner with Retry if loading fails)
 3. **Dev Console**:
-   - SDK Runtime Controls: Open/Close, Get Last Report
-   - SDK State Monitor: Component status, SDK state, report handler, reports received, SDK events count
+   - SDK Runtime Controls: Open/Close (shows a spinner if clicked while loading), Get Last Report
+   - SDK State Monitor: Loading status, component status, SDK state, report handler, reports received, SDK events count
    - Template Editor: JSON editor for `template` with validation
    - Template ID: Text input for `templateid`
    - Debug Toggle: Checkbox for `debug` attribute
@@ -180,3 +190,4 @@ For each example (`vanilla-ts`, `angular`, `angularjs`, `react`):
 8. `handleReport`, `setIsOpen`, `setGetLastReport`, `onReportApply`, `updateTemplate`, `handleExtras`, `onEvent` callbacks are correctly wired, the extras schema is passed via `template-extras` (attribute) / `templateExtras` (React prop), and the event subscription via `event-subscriptions` / `eventSubscriptions` (a `lifecycle.ready` event shows up in the SDK Events log on load)
 9. No hardcoded API keys or credentials in source
 10. README instructions work end-to-end
+11. Loading state: the spinner shows while the simulated patient data delay runs, the SDK is not in the DOM until loading ends, and placeholder credentials show the error banner with Retry instead of mounting

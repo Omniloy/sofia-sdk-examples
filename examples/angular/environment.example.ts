@@ -11,5 +11,8 @@ export const environment = {
     language: 'es',
     isOpen: true,
     debug: true
-  }
+  },
+  // Only for this example: delays the (simulated) patient data request so you
+  // can see the loading state. Set it to 0 to load immediately.
+  simulatedPatientDataDelayMs: 1500
 };

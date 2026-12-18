@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PATIENT_DATA,
   EVENT_SUBSCRIPTIONS,
@@ -21,7 +21,63 @@ const config = {
 // How many SDK events the dev console keeps on screen.
 const MAX_EVENT_LOG = 50;
 
+/** Loading state of everything the SDK needs. */
+type SdkStatus = 'loading' | 'ready' | 'error';
+
+/** An error about the credentials, so the banner can say who provides them. */
+class ConfigError extends Error {}
+
+/**
+ * 1 of 3 — the configuration (API key, base URL). Here it comes from `.env`, so
+ * it only has to be checked; in a real EMR this is the request to your own
+ * backend. Never render <Omniscribe> with an empty or undefined `apikey` — the
+ * SDK cannot connect with it.
+ */
+async function loadConfig() {
+  if (typeof config.apiKey !== 'string' || config.apiKey.trim() === '') {
+    throw new ConfigError('Missing required configuration: VITE_API_KEY. Copy .env.example to .env and add your credentials.');
+  }
+  if (config.apiKey === 'YOUR_API_KEY') {
+    throw new ConfigError('Placeholder credentials detected for: VITE_API_KEY. Copy .env.example to .env and replace placeholder values with your credentials.');
+  }
+}
+
+/**
+ * 2 of 3 — the patient data. In a real EMR this is one or several requests for
+ * the chart (history, allergies, labs…); resolve only when ALL of them have
+ * finished. Here it is simulated with a delay
+ * (`VITE_SIMULATED_PATIENT_DATA_DELAY_MS` in `.env`) so the loading state can
+ * be seen.
+ */
+async function loadPatientData() {
+  const delay = Number(import.meta.env.VITE_SIMULATED_PATIENT_DATA_DELAY_MS) || 0;
+  await new Promise((resolve) => setTimeout(resolve, delay));
+  return { ...DEFAULT_PATIENT_DATA };
+}
+
+/**
+ * 3 of 3 — the template. Here it is a constant; in a real EMR that requests it,
+ * await that request so the component waits for it too.
+ */
+async function loadTemplate() {
+  return { ...TEMPLATE_CONFIG };
+}
+
 function App() {
+  // Loading state of everything the SDK needs. <Omniscribe> is only rendered
+  // while this is 'ready'.
+  const [sdkStatus, setSdkStatus] = useState<SdkStatus>('loading');
+  const [sdkError, setSdkError] = useState<{ message: string; isConfig: boolean } | null>(null);
+  // The user clicked "Open" before everything was loaded: open as soon as it is.
+  const [openRequested, setOpenRequested] = useState(false);
+  const openRequestedRef = useRef(false);
+  // Changes on every "Retry", which runs the loading effect again.
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  // Dev console only: the template / patient data were edited by hand, so
+  // "Retry" keeps them instead of replacing them with the loaded ones.
+  const templateEdited = useRef(false);
+  const patientDataEdited = useRef(false);
+
   // SDK state
   const [isOpen, setIsOpen] = useState(import.meta.env.VITE_IS_OPEN !== 'false');
   const [reports, setReports] = useState<unknown[]>([]);
@@ -57,6 +113,71 @@ function App() {
   const [isEditingPatientData, setIsEditingPatientData] = useState(false);
   const [patientDataString, setPatientDataString] = useState('');
   const [patientDataError, setPatientDataError] = useState('');
+
+  // Load everything the SDK needs and only then render it:
+  //   1. the configuration  2. the patient data  3. the template
+  // If any of them fails nothing is rendered, the error is shown and the user
+  // can retry.
+  useEffect(() => {
+    // Set when the effect is replaced (Retry, unmount): its result is ignored.
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const [, loadedTemplate] = await Promise.all([loadConfig(), loadTemplate()]);
+        const loadedPatientData = await loadPatientData();
+        if (cancelled) return;
+
+        // Dev console only: values edited by hand survive a retry
+        if (!templateEdited.current) setTemplate(loadedTemplate);
+        if (!patientDataEdited.current) setPatientData(loadedPatientData);
+
+        // The user asked to open it while it was loading
+        if (openRequestedRef.current) {
+          openRequestedRef.current = false;
+          setOpenRequested(false);
+          setIsOpen(true);
+        }
+
+        // Everything is here: render <Omniscribe> with all its props
+        setSdkStatus('ready');
+      } catch (error) {
+        if (cancelled) return;
+        console.error('Error loading the Sofia SDK:', error);
+        openRequestedRef.current = false;
+        setOpenRequested(false);
+        setSdkError({
+          message: error instanceof Error ? error.message : 'Could not load the Sofia SDK.',
+          isConfig: error instanceof ConfigError,
+        });
+        setSdkStatus('error');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadAttempt]);
+
+  // "Retry": unmount the SDK and load everything again
+  const handleRetry = () => {
+    setSdkStatus('loading');
+    setSdkError(null);
+    setGetLastReportFn(null);
+    setLoadAttempt((prev) => prev + 1);
+  };
+
+  const handleToggleIsOpen = () => {
+    // Clicked before the configuration and the patient data arrived: remember
+    // it (the button shows a spinner) and open once everything is loaded.
+    if (sdkStatus === 'loading') {
+      openRequestedRef.current = true;
+      setOpenRequested(true);
+      return;
+    }
+    if (sdkStatus !== 'ready') return;
+    setIsOpen((prev) => !prev);
+  };
 
   // ===== SDK Callbacks =====
 
@@ -145,6 +266,7 @@ function App() {
     if (templateError) return;
     try {
       setTemplate(JSON.parse(templateString));
+      templateEdited.current = true;
       setIsEditingTemplate(false);
     } catch (e) {
       console.error('Error applying template:', e);
@@ -185,6 +307,7 @@ function App() {
     if (patientDataError) return;
     try {
       setPatientData(JSON.parse(patientDataString));
+      patientDataEdited.current = true;
       setIsEditingPatientData(false);
     } catch (e) {
       console.error('Error applying patient data:', e);
@@ -212,32 +335,58 @@ function App() {
         </div>
       </header>
 
-      {/* Sofia Component — rendered declaratively via JSX */}
+      {/* Loading error: nothing is rendered when the configuration, the template or the patient data fails to load */}
+      {sdkStatus === 'error' && (
+        <div className="sdk-error" role="alert">
+          <strong>Sofia SDK could not be loaded</strong>
+          <p>{sdkError?.message}</p>
+          {sdkError?.isConfig && (
+            <p>
+              Contact <a href="mailto:enrique.alcazar@omniloy.com">enrique.alcazar@omniloy.com</a>{' '}
+              to obtain credentials.
+            </p>
+          )}
+          <button type="button" className="btn btn-outline" onClick={handleRetry}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Sofia Component — rendered declaratively via JSX, only once everything it needs has loaded */}
       <div className="sofia-wrapper">
-        <Omniscribe
-          baseurl={config.baseUrl}
-          apikey={config.apiKey}
-          userid={userId}
-          patientid={patientId}
-          templateid={templateId}
-          template={template}
-          templateExtras={TEMPLATE_EXTRAS_CONFIG}
-          usermedicalspecialty={config.userMedicalSpecialty || undefined}
-          hisversion={config.hisVersion || undefined}
-          patientdata={patientData}
-          isopen={isOpen}
-          setIsOpen={setIsOpen}
-          handleReport={handleReport}
-          onReportApply={handleReportApply}
-          handleExtras={handleExtras}
-          updateTemplate={handleUpdateTemplate}
-          insertionPreviewClassNames={{ panel: 'sofia-preview-panel' }}
-          setGetLastReport={handleSetGetLastReport}
-          onEvent={handleSdkEvent}
-          eventSubscriptions={EVENT_SUBSCRIPTIONS}
-          debug={debug}
-          language={LanguageCode.es}
-        />
+        {sdkStatus === 'loading' && (
+          <div className="sdk-loading" role="status" aria-live="polite">
+            <span className="spinner" aria-hidden="true" />
+            <span>Loading configuration and patient data…</span>
+          </div>
+        )}
+
+        {sdkStatus === 'ready' && (
+          <Omniscribe
+            baseurl={config.baseUrl}
+            apikey={config.apiKey}
+            userid={userId}
+            patientid={patientId}
+            templateid={templateId}
+            template={template}
+            templateExtras={TEMPLATE_EXTRAS_CONFIG}
+            usermedicalspecialty={config.userMedicalSpecialty || undefined}
+            hisversion={config.hisVersion || undefined}
+            patientdata={patientData}
+            isopen={isOpen}
+            setIsOpen={setIsOpen}
+            handleReport={handleReport}
+            onReportApply={handleReportApply}
+            handleExtras={handleExtras}
+            updateTemplate={handleUpdateTemplate}
+            insertionPreviewClassNames={{ panel: 'sofia-preview-panel' }}
+            setGetLastReport={handleSetGetLastReport}
+            onEvent={handleSdkEvent}
+            eventSubscriptions={EVENT_SUBSCRIPTIONS}
+            debug={debug}
+            language={LanguageCode.es}
+          />
+        )}
       </div>
 
       {/* Debug Controls */}
@@ -250,8 +399,23 @@ function App() {
           <div className="control-group">
             <h3>SDK Runtime Controls</h3>
             <div className="controls">
-              <button className="btn btn-primary" onClick={() => setIsOpen((prev) => !prev)}>
-                {isOpen ? 'Close Sofia SDK' : 'Open Sofia SDK'}
+              {/* Clicking while it loads does not fail: the button shows a
+                  spinner and the SDK opens as soon as it is ready */}
+              <button
+                className="btn btn-primary"
+                disabled={sdkStatus === 'error' || openRequested}
+                aria-busy={openRequested}
+                onClick={handleToggleIsOpen}
+              >
+                {openRequested ? (
+                  <>
+                    <span className="spinner spinner-inline" aria-hidden="true" /> Opening Sofia SDK…
+                  </>
+                ) : sdkStatus === 'ready' && isOpen ? (
+                  'Close Sofia SDK'
+                ) : (
+                  'Open Sofia SDK'
+                )}
               </button>
               <button
                 className="btn btn-secondary"
@@ -267,6 +431,16 @@ function App() {
           <div className="control-group">
             <h3>SDK State Monitor</h3>
             <div className="status-grid">
+              <div className="status-item">
+                <span className="status-label">Loading:</span>
+                <span
+                  className={`status-value ${
+                    sdkStatus === 'ready' ? 'success' : sdkStatus === 'error' ? 'error' : 'neutral'
+                  }`}
+                >
+                  {sdkStatus === 'ready' ? 'Ready' : sdkStatus === 'error' ? 'Error' : 'Loading…'}
+                </span>
+              </div>
               <div className="status-item">
                 <span className="status-label">SDK State:</span>
                 <span className={`status-value ${isOpen ? 'success' : 'neutral'}`}>

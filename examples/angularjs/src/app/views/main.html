@@ -14,17 +14,26 @@
     </div>
   </header>
 
-  <!-- Configuration Error Banner -->
-  <div ng-if="configError" style="padding:20px;margin:16px;background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;color:#991b1b;font-family:system-ui,sans-serif;">
-    <strong>Configuration Error</strong>
-    <p style="margin:8px 0 0">{{configError}}</p>
-    <p style="margin:8px 0 0">Contact <a href="mailto:enrique.alcazar@omniloy.com">enrique.alcazar@omniloy.com</a> to obtain credentials.</p>
+  <!-- Loading error: nothing is mounted when the script, the configuration, the template or the patient data fails to load -->
+  <div ng-if="sdkStatus === 'error'" class="sdk-error" role="alert">
+    <strong>Sofia SDK could not be loaded</strong>
+    <p>{{sdkError}}</p>
+    <p ng-if="sdkErrorIsConfig">Contact <a href="mailto:enrique.alcazar@omniloy.com">enrique.alcazar@omniloy.com</a> to obtain credentials.</p>
+    <button type="button" ng-click="loadSdk()" class="btn btn-outline">Retry</button>
   </div>
 
   <!-- Sofia Component -->
   <div class="sofia-wrapper">
     <div class="sofia-container">
-      <sofia-sdk id="sofia-component" ng-if="configLoaded"></sofia-sdk>
+      <!-- While the SDK script, the configuration, the template and the patient data load -->
+      <div ng-if="sdkStatus === 'loading'" class="sdk-loading" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Loading configuration and patient data…</span>
+      </div>
+
+      <!-- <sofia-sdk> is created, configured and added here by mountComponent()
+           (MainController.js) once everything it needs has loaded -->
+      <div id="sofia-mount"></div>
     </div>
   </div>
 
@@ -38,9 +47,12 @@
       <div class="control-group">
         <h3>SDK Runtime Controls</h3>
         <div class="controls">
-          <button type="button" ng-click="toggleIsOpen()" class="btn btn-primary">
-            <span ng-show="isOpen">Close Sofia SDK</span>
-            <span ng-show="!isOpen">Open Sofia SDK</span>
+          <!-- Clicking while it loads does not fail: the button shows a
+               spinner and the SDK opens as soon as it is ready -->
+          <button type="button" ng-click="toggleIsOpen()" ng-disabled="sdkStatus === 'error' || openRequested" aria-busy="{{openRequested}}" class="btn btn-primary">
+            <span ng-show="openRequested"><span class="spinner spinner-inline" aria-hidden="true"></span> Opening Sofia SDK…</span>
+            <span ng-show="!openRequested && sdkStatus === 'ready' && isOpen">Close Sofia SDK</span>
+            <span ng-show="!openRequested && !(sdkStatus === 'ready' && isOpen)">Open Sofia SDK</span>
           </button>
           <button type="button" ng-click="getLastReport()" ng-disabled="!getLastReportFn" class="btn btn-secondary">
             Get Last Report
@@ -52,6 +64,12 @@
       <div class="control-group">
         <h3>SDK State Monitor</h3>
         <div class="status-grid">
+          <div class="status-item">
+            <span class="status-label">Loading:</span>
+            <span class="status-value neutral" ng-show="sdkStatus === 'loading'">Loading…</span>
+            <span class="status-value success" ng-show="sdkStatus === 'ready'">Ready</span>
+            <span class="status-value error" ng-show="sdkStatus === 'error'">Error</span>
+          </div>
           <div class="status-item">
             <span class="status-label">Component Mounted:</span>
             <span class="status-value success" ng-show="componentInitialized">Yes</span>

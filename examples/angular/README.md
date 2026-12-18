@@ -35,9 +35,12 @@ export const environment = {
     language: 'es',
     isOpen: true,
     debug: true
-  }
+  },
+  simulatedPatientDataDelayMs: 1500
 };
 ```
+
+`simulatedPatientDataDelayMs` only exists in this example: it delays the (simulated) patient data request so you can see the loading state described in [Wait before mounting](#wait-before-mounting-loading-state). Set it to `0` to load immediately.
 
 Replace the placeholder values with actual credentials provided by Omniloy. `wssurl` is no longer used (deprecated and ignored since SDK 1.0.7 — the transcription URL is delivered by the settings API).
 
@@ -124,7 +127,7 @@ JSON props (`template`, `template-extras`, `patientdata`, `event-subscriptions`)
 
 Copy-paste this to integrate the Sofia SDK into any Angular project. See the code between `SDK INTEGRATION START` and `SDK INTEGRATION END` in `src/app/sofia.component.ts` for the full working version.
 
-**1. Template** — add `CUSTOM_ELEMENTS_SCHEMA` and bind attributes:
+**1. Template** — add `CUSTOM_ELEMENTS_SCHEMA` and bind attributes (if the values come from requests, render the element only when they have arrived — see [Wait before mounting](#wait-before-mounting-loading-state)):
 
 ```html
 <!-- In your component template -->
@@ -180,6 +183,56 @@ export class MyComponent implements AfterViewInit {
 ```
 
 The SDK runs outside Angular's zone (its audio, timers and animations don't trigger your change detection) but calls your callbacks back **inside** the zone you set them from, so the view updates without `NgZone.run()`.
+
+## Wait before mounting (loading state)
+
+In a real EMR the values the SDK needs arrive from requests that finish at different times. Mount the component only when **all** of them have finished:
+
+| Wait for | Why |
+|----------|-----|
+| The element (`customElements.whenDefined('sofia-sdk')`) | Before it, `<sofia-sdk>` is an unknown tag |
+| The configuration: `apikey`, `userid`, `patientid` (and `baseurl` if your key needs it) | With an empty or `undefined` value the SDK cannot connect |
+| The patient data, from every request that builds it | A component mounted before it sends messages and notes with no patient context |
+| The template, if you load it with a request | Notes would be generated without it |
+
+`loadSdk()` in `src/app/sofia.component.ts` does this:
+
+```typescript
+this.sdkStatus = 'loading'; // 'loading' | 'ready' | 'error'
+
+try {
+  const [, , template] = await Promise.all([
+    this.waitForSdkElement(),
+    this.loadConfig(),      // throws if a credential is missing or a placeholder
+    this.loadTemplate(),
+  ]);
+  this.patientData = await this.loadPatientData();
+  this.template = template;
+
+  this.sdkStatus = 'ready';
+  this.cdr.detectChanges();                       // *ngIf renders <sofia-sdk> with its attributes
+  this.setupCallbacks(this.sofia.nativeElement);  // callbacks, in the same turn
+} catch (error) {
+  this.sdkError = error.message;
+  this.sdkStatus = 'error';                       // nothing is mounted; "Retry" calls loadSdk() again
+}
+```
+
+```html
+<div *ngIf="sdkStatus === 'loading'" role="status"><span class="spinner"></span> Loading…</div>
+<div *ngIf="sdkStatus === 'error'" role="alert">{{ sdkError }} <button (click)="loadSdk()">Retry</button></div>
+<sofia-sdk #sofia *ngIf="sdkStatus === 'ready'" [attr.apikey]="environment.sdk.apiKey"></sofia-sdk>
+```
+
+Because the element only exists while `sdkStatus` is `'ready'`, the callbacks are assigned right after `*ngIf` renders it, not in `ngAfterViewInit` (the element is not there yet).
+
+Rules the example follows:
+
+- **Do not wait by time.** A delay does not tell you the data arrived. Wait for the promises of your requests.
+- **Never pass a value that is missing.** Validate the configuration first; if something is missing, show an error instead of mounting.
+- **A click before it is ready must not fail.** The "Open Sofia SDK" button remembers the click, shows a spinner and opens the widget when loading ends.
+- **If loading fails, nothing stays mounted.** "Retry" loads everything again and mounts a new component.
+- **Patient data is not a one-time value.** Send it again whenever it changes; the SDK uses the latest value for the next message or note.
 
 ## Required Callbacks
 
@@ -274,7 +327,8 @@ Full details in the [root README](../../README.md#compliance-features-driven-by-
 ## Development Features
 
 - **Runtime Controls** - Open/Close SDK, fetch reports
-- **State Monitor** - Real-time SDK status, reports received and SDK event count
+- **Loading State** - Spinner while the element, the configuration, the template and the patient data load; error with retry if any of them fails
+- **State Monitor** - Loading status, real-time SDK status, reports received and SDK event count
 - **SDK Events** - Live log of the activity events delivered to `onEvent`
 - **Template Editor** - JSON editor with validation for the template schema
 - **Patient Data Editor** - Live patient data editing with validation

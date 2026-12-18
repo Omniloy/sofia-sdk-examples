@@ -1,9 +1,10 @@
 import {
-  AfterViewInit,
   ChangeDetectorRef,
   Component,
   CUSTOM_ELEMENTS_SCHEMA,
   ElementRef,
+  OnDestroy,
+  OnInit,
   ViewChild
 } from '@angular/core';
 import { JsonPipe, NgIf } from '@angular/common';
@@ -47,6 +48,33 @@ interface SofiaElement extends HTMLElement {
 // How many SDK events the dev console keeps on screen.
 const MAX_EVENT_LOG = 50;
 
+// How long to wait for the <sofia-sdk> element to be registered (main.ts)
+// before reporting an error.
+const SDK_ELEMENT_TIMEOUT_MS = 10000;
+
+/** Loading state of everything the SDK needs. */
+type SdkStatus = 'loading' | 'ready' | 'error';
+
+/** An error about the credentials, so the banner can say who provides them. */
+class ConfigError extends Error {}
+
+const DEFAULT_PATIENT_DATA = {
+  extraData: {
+    clinical_notes: 'Patient has celiac disease and diabetes',
+    allergies: 'pollen',
+    medications: 'metformin, insulin'
+  },
+  fullName: 'John Doe',
+  birthDate: '01/15/1980',
+  phone: '+1 555-123-4567',
+  address: '123 Main St, Example City, USA',
+  // Drives the consent indicator in the SDK header (enabled per API key by Omniloy)
+  signedConsent: {
+    signed: true,
+    date: '2025-03-01'
+  }
+};
+
 @Component({
   selector: 'sofia-demo',
   template: `
@@ -64,23 +92,32 @@ const MAX_EVENT_LOG = 50;
         </div>
       </header>
 
-      <!-- Configuration Error Banner -->
-      <div *ngIf="configError" class="config-error-banner" style="padding:20px;margin:16px;background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;color:#991b1b;font-family:system-ui,sans-serif;">
-        <strong>Configuration Error</strong>
-        <p style="margin:8px 0 0">{{ configError }}</p>
-        <p style="margin:8px 0 0">Contact <a href="mailto:enrique.alcazar@omniloy.com">enrique.alcazar&#64;omniloy.com</a> to obtain credentials.</p>
+      <!-- Loading error: nothing is mounted when the element, the configuration, the template or the patient data fails to load -->
+      <div *ngIf="sdkStatus === 'error'" class="sdk-error" role="alert">
+        <strong>Sofia SDK could not be loaded</strong>
+        <p>{{ sdkError }}</p>
+        <p *ngIf="sdkErrorIsConfig">Contact <a href="mailto:enrique.alcazar@omniloy.com">enrique.alcazar&#64;omniloy.com</a> to obtain credentials.</p>
+        <button type="button" (click)="loadSdk()" class="btn btn-outline">Retry</button>
       </div>
 
-      <!-- ===== SDK INTEGRATION START ===== -->
-      <!-- Minimal template needed to integrate the Sofia SDK web component. -->
       <div class="sofia-wrapper">
+        <!-- While the configuration, the template and the patient data load -->
+        <div *ngIf="sdkStatus === 'loading'" class="sdk-loading" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Loading configuration and patient data…</span>
+        </div>
+
+        <!-- ===== SDK INTEGRATION START ===== -->
+        <!-- Minimal template needed to integrate the Sofia SDK web component.
+             *ngIf: the element only exists once everything it needs has loaded. -->
         <sofia-sdk
           #sofia
+          *ngIf="sdkStatus === 'ready'"
           [attr.baseurl]="environment.sdk.baseUrl || null"
           [attr.apikey]="environment.sdk.apiKey"
           [attr.userid]="environment.sdk.userId"
           [attr.patientid]="environment.sdk.patientId"
-          [attr.templateid]="templateId"
+          [attr.templateid]="templateId || null"
           [attr.template]="templateStringValue"
           [attr.template-extras]="templateExtrasString"
           [attr.usermedicalspecialty]="userMedicalSpecialty || null"
@@ -92,8 +129,8 @@ const MAX_EVENT_LOG = 50;
           [attr.debug]="debug ? 'true' : null"
         >
         </sofia-sdk>
+        <!-- ===== SDK INTEGRATION END ===== -->
       </div>
-      <!-- ===== SDK INTEGRATION END ===== -->
 
       <!-- Debug Controls -->
       <div class="debug-section">
@@ -105,8 +142,19 @@ const MAX_EVENT_LOG = 50;
           <div class="control-group">
             <h3>SDK Runtime Controls</h3>
             <div class="controls">
-              <button (click)="toggleIsOpen()" class="btn btn-primary">
-                {{ isOpen ? 'Close' : 'Open' }} Sofia SDK
+              <!-- Clicking while it loads does not fail: the button shows a
+                   spinner and the SDK opens as soon as it is ready -->
+              <button
+                (click)="toggleIsOpen()"
+                [disabled]="sdkStatus === 'error' || openRequested"
+                [attr.aria-busy]="openRequested"
+                class="btn btn-primary">
+                <ng-container *ngIf="openRequested; else toggleLabel">
+                  <span class="spinner spinner-inline" aria-hidden="true"></span> Opening Sofia SDK…
+                </ng-container>
+                <ng-template #toggleLabel>
+                  {{ sdkStatus === 'ready' && isOpen ? 'Close' : 'Open' }} Sofia SDK
+                </ng-template>
               </button>
               <button (click)="getLastReport()" [disabled]="!getLastReportFn" class="btn btn-secondary">
                 Get Last Report
@@ -118,6 +166,12 @@ const MAX_EVENT_LOG = 50;
           <div class="control-group">
             <h3>SDK State Monitor</h3>
             <div class="status-grid">
+              <div class="status-item">
+                <span class="status-label">Loading:</span>
+                <span class="status-value" [class]="sdkStatus === 'ready' ? 'success' : sdkStatus === 'error' ? 'error' : 'neutral'">
+                  {{ sdkStatus === 'ready' ? 'Ready' : sdkStatus === 'error' ? 'Error' : 'Loading…' }}
+                </span>
+              </div>
               <div class="status-item">
                 <span class="status-label">Component Mounted:</span>
                 <span class="status-value" [class]="componentInitialized ? 'success' : 'error'">
@@ -346,28 +400,30 @@ const MAX_EVENT_LOG = 50;
   imports: [NgIf, JsonPipe, FormsModule],
   schemas: [CUSTOM_ELEMENTS_SCHEMA]
 })
-export class OmniscribeDemoComponent implements AfterViewInit {
-  @ViewChild('sofia') private sofia!: ElementRef<SofiaElement>;
+export class OmniscribeDemoComponent implements OnInit, OnDestroy {
+  // Only exists while sdkStatus is 'ready' (*ngIf in the template)
+  @ViewChild('sofia') private sofia?: ElementRef<SofiaElement>;
 
   environment = environment;
   template: any = Template;
   templateExtras: any = TemplateExtras;
-  patientData: any = {
-    extraData: {
-      clinical_notes: 'Patient has celiac disease and diabetes',
-      allergies: 'pollen',
-      medications: 'metformin, insulin'
-    },
-    fullName: 'John Doe',
-    birthDate: '01/15/1980',
-    phone: '+1 555-123-4567',
-    address: '123 Main St, Example City, USA',
-    // Drives the consent indicator in the SDK header (enabled per API key by Omniloy)
-    signedConsent: {
-      signed: true,
-      date: '2025-03-01'
-    }
-  };
+  patientData: any = DEFAULT_PATIENT_DATA;
+
+  // Loading state of everything the SDK needs. The <sofia-sdk> element only
+  // exists while this is 'ready'.
+  sdkStatus: SdkStatus = 'loading';
+  sdkError = '';
+  /** The error is about the credentials (shows who to contact for them). */
+  sdkErrorIsConfig = false;
+  /** The user clicked "Open" before everything was loaded: open as soon as it is. */
+  openRequested = false;
+  // Identifies the current loadSdk() call, so one that was replaced (Retry,
+  // destroy) does not mount anything when its requests finish.
+  private loadRun = 0;
+  // Dev console only: the template / patient data were edited by hand, so
+  // "Retry" keeps them instead of replacing them with the loaded ones.
+  private templateEdited = false;
+  private patientDataEdited = false;
 
   // Component state
   isOpen = true;
@@ -383,9 +439,6 @@ export class OmniscribeDemoComponent implements AfterViewInit {
   sdkEvents: SdkEvent[] = [];
   sdkEventCount = 0;
 
-  /** Configuration error message, if any */
-  configError = '';
-
   // Template editing
   isEditingTemplate = false;
   templateJsonString = '';
@@ -397,17 +450,124 @@ export class OmniscribeDemoComponent implements AfterViewInit {
   patientDataJsonString = '';
   patientDataError = '';
 
-  constructor(private cdr: ChangeDetectorRef) {
+  constructor(private cdr: ChangeDetectorRef) {}
+
+  ngOnInit() {
+    this.loadSdk();
+  }
+
+  ngOnDestroy() {
+    // Any loadSdk() still waiting for its requests must not mount anything
+    this.loadRun++;
+  }
+
+  /**
+   * Load everything the SDK needs and only then mount it:
+   *   1. the <sofia-sdk> element  2. the configuration  3. the patient data  4. the template
+   * If any of them fails nothing is mounted, the error is shown and the user
+   * can retry. Also bound to the "Retry" button.
+   */
+  async loadSdk() {
+    const run = ++this.loadRun;
+    this.sdkStatus = 'loading';
+    this.sdkError = '';
+    this.sdkErrorIsConfig = false;
+    // *ngIf removes the element while loading: the next one is a new element
+    this.componentInitialized = false;
+    this.getLastReportFn = null;
+
+    try {
+      const [, , template] = await Promise.all([
+        this.waitForSdkElement(),
+        this.loadConfig(),
+        this.loadTemplate(),
+      ]);
+      const patientData = await this.loadPatientData();
+      if (run !== this.loadRun) return;
+
+      // Dev console only: values edited by hand survive a retry
+      if (!this.templateEdited) this.template = template;
+      if (!this.patientDataEdited) this.patientData = patientData;
+
+      // The user asked to open it while it was loading
+      if (this.openRequested) {
+        this.isOpen = true;
+        this.openRequested = false;
+      }
+
+      // Everything is here: render the element with its attributes, then
+      // assign its callbacks, all in the same turn.
+      this.sdkStatus = 'ready';
+      this.cdr.detectChanges();
+      if (!this.sofia) throw new Error('The Sofia SDK element was not rendered.');
+      this.setupCallbacks(this.sofia.nativeElement);
+      this.componentInitialized = true;
+    } catch (error) {
+      if (run !== this.loadRun) return;
+      console.error('Error loading the Sofia SDK:', error);
+      this.openRequested = false;
+      this.componentInitialized = false;
+      this.sdkErrorIsConfig = error instanceof ConfigError;
+      this.sdkError = error instanceof Error ? error.message : 'Could not load the Sofia SDK.';
+      this.sdkStatus = 'error';
+    }
+    this.cdr.detectChanges();
+  }
+
+  /** 1 of 4 — the <sofia-sdk> element is registered (main.ts does it). */
+  private async waitForSdkElement() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`Sofia SDK custom element not registered within ${SDK_ELEMENT_TIMEOUT_MS / 1000}s. Ensure @omniloy/sofia-sdk is installed and registered in main.ts.`)),
+        SDK_ELEMENT_TIMEOUT_MS
+      );
+    });
+    try {
+      await Promise.race([customElements.whenDefined('sofia-sdk'), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * 2 of 4 — the configuration (API key, base URL, user and patient ids).
+   * Here it is the imported environment.ts, so it only has to be checked; in a
+   * real EMR this is the request to your own backend.
+   */
+  private async loadConfig() {
     this.validateConfig();
   }
 
-  ngAfterViewInit() {
+  /**
+   * 3 of 4 — the patient data. In a real EMR this is one or several requests
+   * for the chart (history, allergies, labs…); resolve only when ALL of them
+   * have finished. Here it is simulated with a delay
+   * (`simulatedPatientDataDelayMs` in environment.ts) so the loading state can
+   * be seen.
+   */
+  private async loadPatientData() {
+    // The cast keeps compilation working with environment.ts files that predate it.
+    const delay = Number((this.environment as { simulatedPatientDataDelayMs?: number }).simulatedPatientDataDelayMs) || 0;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    return { ...DEFAULT_PATIENT_DATA };
+  }
+
+  /**
+   * 4 of 4 — the template. Here it is a constant; in a real EMR that requests
+   * it, await that request so the component waits for it too.
+   */
+  private async loadTemplate() {
+    return Template;
+  }
+
+  /** Assigns the callbacks on the <sofia-sdk> element that *ngIf just rendered. */
+  private setupCallbacks(component: SofiaElement) {
     // ===== SDK INTEGRATION START =====
     // Angular templates cannot bind `on*` properties on custom elements, and the
     // SDK does not emit DOM events for its callbacks, so assign them as JS
     // properties on the element. The SDK calls them back inside Angular's zone,
     // so the view updates without NgZone.run().
-    const component = this.sofia.nativeElement;
 
     // 1. handleReport — receives generated reports (fallback delivery when the
     //    insertion preview modal is off)
@@ -467,28 +627,46 @@ export class OmniscribeDemoComponent implements AfterViewInit {
       this.sdkEvents = [event, ...this.sdkEvents].slice(0, MAX_EVENT_LOG);
     };
     // ===== SDK INTEGRATION END =====
-
-    this.componentInitialized = true;
-    // The flag changed after the view was checked; run one more pass.
-    this.cdr.detectChanges();
   }
 
+  /**
+   * Check the configuration before mounting: no placeholder credentials and no
+   * missing required value. Never mount the component with an empty or
+   * undefined apikey / userid / patientid — the SDK cannot connect with them.
+   */
   private validateConfig() {
+    // baseUrl is optional (auto-resolved for many keys), so it is not validated here.
     const placeholders = ['YOUR_API_KEY', 'YOUR_DEFAULT_USER_ID', 'YOUR_DEFAULT_PATIENT_ID', 'YOUR_TEMPLATE_ID'];
-    const invalid = Object.entries(this.environment.sdk).filter(
+    const sdk: Record<string, unknown> = this.environment.sdk;
+    const invalid = Object.entries(sdk).filter(
       ([, value]) => typeof value === 'string' && placeholders.includes(value)
     );
 
     if (invalid.length > 0) {
       const fields = invalid.map(([key]) => key).join(', ');
-      this.configError = `Placeholder credentials detected for: ${fields}. Copy environment.example.ts to environment.ts and replace placeholder values with your credentials.`;
-      console.error(`⚠️ Sofia SDK Configuration Error: ${this.configError} Contact enrique.alcazar@omniloy.com to obtain credentials.`);
+      throw new ConfigError(`Placeholder credentials detected for: ${fields}. Copy environment.example.ts to environment.ts and replace placeholder values with your credentials.`);
+    }
+
+    const missing = ['apiKey', 'userId', 'patientId'].filter((key) => {
+      const value = sdk[key];
+      return typeof value !== 'string' || value.trim() === '';
+    });
+    if (missing.length > 0) {
+      throw new ConfigError(`Missing required configuration: ${missing.join(', ')}.`);
     }
   }
 
   // ===== Dev console actions =====
 
   toggleIsOpen() {
+    // Clicked before the configuration and the patient data arrived: remember
+    // it (the button shows a spinner) and open once everything is loaded.
+    if (this.sdkStatus === 'loading') {
+      this.openRequested = true;
+      return;
+    }
+    if (this.sdkStatus !== 'ready') return;
+
     this.isOpen = !this.isOpen;
   }
 
@@ -531,6 +709,7 @@ export class OmniscribeDemoComponent implements AfterViewInit {
   applyTemplate() {
     try {
       this.template = JSON.parse(this.templateJsonString);
+      this.templateEdited = true;
       this.isEditingTemplate = false;
       this.templateError = '';
     } catch (error) {
@@ -564,6 +743,7 @@ export class OmniscribeDemoComponent implements AfterViewInit {
   applyPatientData() {
     try {
       this.patientData = JSON.parse(this.patientDataJsonString);
+      this.patientDataEdited = true;
       this.isEditingPatientData = false;
       this.patientDataError = '';
     } catch (error) {

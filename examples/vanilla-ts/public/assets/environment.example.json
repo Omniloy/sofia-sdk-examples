@@ -11,5 +11,6 @@
     "language": "es",
     "isOpen": true,
     "debug": true
-  }
+  },
+  "simulatedPatientDataDelayMs": 1500
 }

@@ -39,10 +39,13 @@ cp public/assets/environment.example.json public/assets/environment.json
     "language": "es",
     "isOpen": true,
     "debug": true
-  }
+  },
+  "simulatedPatientDataDelayMs": 1500
 }
 ```
 
+> **`simulatedPatientDataDelayMs`** only exists in this example: it delays the (simulated) patient data request so you can see the loading state described in [Wait before mounting](#wait-before-mounting-loading-state). Set it to `0` to load immediately.
+>
 > **Important**: Replace placeholder values with actual credentials provided by Omniloy.
 >
 > **`baseUrl` is optional (SDK 1.0.8+).** For some newer keys the endpoint is resolved automatically, so you can leave `baseUrl` empty; other keys require it. Omniloy provides your credentials and tells you which. The `wssUrl` field was **removed** — the transcription WebSocket URL is now provided by the API (the `wssurl` prop is deprecated and ignored since 1.0.7).
@@ -175,6 +178,49 @@ component.setGetLastReport = (fn) => {
 container.appendChild(component);
 ```
 
+## Wait before mounting (loading state)
+
+In a real EMR the values the SDK needs arrive from requests that finish at different times. Mount the component only when **all** of them have finished:
+
+| Wait for | Why |
+|----------|-----|
+| The element (`customElements.whenDefined('sofia-sdk')`) | Before it, `<sofia-sdk>` is an unknown tag |
+| The configuration: `apikey`, `userid`, `patientid` (and `baseurl` if your key needs it) | With an empty or `undefined` value the SDK cannot connect |
+| The patient data, from every request that builds it | A component mounted before it sends messages and notes with no patient context |
+| The template, if you load it with a request | Notes would be generated without it |
+
+`loadSdk()` in `src/components/SofIA.ts` does this:
+
+```typescript
+this.sdkStatus = 'loading'; // 'loading' | 'ready' | 'error'
+this.renderLoading();       // spinner in the container
+
+try {
+  const [, , template] = await Promise.all([
+    this.waitForSdkElement(),
+    this.loadConfig(),      // throws if a credential is missing or a placeholder
+    this.loadTemplate(),
+  ]);
+  const patientData = await this.loadPatientData();
+
+  this.mountComponent();    // create <sofia-sdk>, set attributes and callbacks, then append it
+  this.sdkStatus = 'ready';
+} catch (e) {
+  this.unmountComponent();
+  this.sdkStatus = 'error';
+  this.renderError(message, isConfigError); // nothing is mounted; "Retry" calls loadSdk() again
+}
+```
+
+Rules the example follows:
+
+- **Do not wait by time.** A delay does not tell you the data arrived. Wait for the promises of your requests.
+- **Never pass a value that is missing.** Validate the configuration first; if something is missing, show an error instead of mounting.
+- **A click before it is ready must not fail.** The "Open Sofia SDK" button remembers the click, shows a spinner and opens the widget when loading ends.
+- **Configure first, add to the page last.** The element is created with `document.createElement`, gets its attributes and callbacks, and only then is appended, so the SDK never starts half-configured.
+- **If loading fails, nothing stays mounted.** "Retry" loads everything again and mounts a new component.
+- **Patient data is not a one-time value.** Send it again whenever it changes; the SDK uses the latest value for the next message or note.
+
 ## SDK Attributes
 
 ### Required
@@ -246,7 +292,8 @@ Full details in the [root README](../../README.md#compliance-features-driven-by-
 ## Development Features
 
 - **Runtime Controls**: Open/Close SDK, get reports
-- **State Monitor**: Real-time component status, reports received and SDK event count
+- **Loading State**: Spinner while the element, the configuration, the template and the patient data load; error with retry if any of them fails
+- **State Monitor**: Loading status, real-time component status, reports received and SDK event count
 - **SDK Events**: Live log of the activity events delivered to `onEvent`
 - **Template Editor**: Live JSON editing with validation
 - **Template ID Input**: Set the template identifier

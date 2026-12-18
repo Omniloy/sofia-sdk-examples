@@ -8,5 +8,6 @@
   "hisVersion": "",
   "language": "es",
   "isOpen": true,
-  "debug": true
+  "debug": true,
+  "simulatedPatientDataDelayMs": 1500
 }
