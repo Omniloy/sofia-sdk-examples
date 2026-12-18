@@ -105,6 +105,7 @@ export const TEMPLATE_EXTRAS_CONFIG = {
 };
 
 export const TEMPLATE_CONFIG = {
+  $schema: 'http://json-schema.org/draft-07/schema#',
   title: 'create_clinical_notes',
   description:
     "Generates clinical notes, possible diagnosis, treatments, reason for consultation, current illness, physical examination, comments and observations, treatment plan mentioned in the consultation transcript.",

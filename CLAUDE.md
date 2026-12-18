@@ -33,7 +33,7 @@ Three examples integrate the `<sofia-sdk>` web component; the React example uses
 
 > **Custom element registration (vanilla-ts & angular):** the SDK package ships `"sideEffects": false`, so a bare `import '@omniloy/sofia-sdk'` gets tree-shaken out of production builds and `<sofia-sdk>` never registers. Both bundled examples import the `SofiaSDK` constructor in their entry point and call `customElements.define('sofia-sdk', SofiaSDK)` behind a `customElements.get` guard. A local `src/sofia-sdk.d.ts` declares the module because the package's root `exports` entry has no `types` condition.
 - **angularjs**: AngularJS controller (`MainController`) in `src/app/controllers/MainController.js` with `$scope` bindings. Config loaded via `$http.get('assets/environment.json')`. SDK loaded from CDN via `<script>` tag (pinned to an exact version — currently `@1.1.1`, never `@latest`; no bundler, and no npm dependency on the SDK: `package.json` only has `http-server`). The controller creates `<sofia-sdk>` with `document.createElement`, configures it and appends it to `#sofia-mount` (no `ng-if`, no retry-by-delay).
-- **react**: React 19 functional component (`App`) in `src/App.tsx` that renders the `<Omniscribe>` React component from `@omniloy/sofia-sdk/react` (plus `@omniloy/sofia-sdk/react/index.css`) with props and `useState`/`useCallback` — no custom element. Config read from `import.meta.env.VITE_*` (`.env`). Vite bundles the SDK.
+- **react**: React 19 functional component (`App`) in `src/App.tsx` that renders the `<Omniscribe>` React component from `@omniloy/sofia-sdk/react` (plus `@omniloy/sofia-sdk/react/index.css`) with props and `useState`/`useCallback` — no custom element. Config read from `import.meta.env.VITE_*` (`.env`), including the initial `userid` / `patientid` / `templateid` (`VITE_USER_ID`, `VITE_PATIENT_ID`, `VITE_TEMPLATE_ID`). Vite bundles the SDK.
 
 ### Configuration Flow
 
@@ -126,6 +126,7 @@ component.onEvent = (event) => { /* e.g. keep the session alive on 'recording.he
 
 - `isConfigurable` (default: `true`) — controls whether the healthcare professional can edit the generated field
 - `source` — links a field to a **custom master** (a controlled terminology / code catalog) that Omniloy provisions per account. There are no built-in `source` values; contact Omniloy to have a custom master created and receive its `source`. You can also request a terminology (e.g. ICD-10) directly in the field `description`.
+- `$schema` — every example `template` starts with `"$schema": "http://json-schema.org/draft-07/schema#"`, as the docs' template guide asks (the extras schema does not need it)
 - `mandatory` (custom keyword) — stronger than `required`: the doctor must review/fill it before Apply in the insertion preview modal
 
 ## Compliance Features (backend flags, no props)

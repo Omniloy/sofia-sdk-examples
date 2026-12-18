@@ -12,6 +12,10 @@ const config = {
   // baseUrl is optional — Omniloy tells you whether your key needs it.
   baseUrl: import.meta.env.VITE_BASE_URL,
   apiKey: import.meta.env.VITE_API_KEY,
+  // Initial ids (the dev console can change them at runtime).
+  userId: import.meta.env.VITE_USER_ID,
+  patientId: import.meta.env.VITE_PATIENT_ID,
+  templateId: import.meta.env.VITE_TEMPLATE_ID,
   // Optional (SDK 1.0.9+) — doctor's specialty, attached to tracked events for analytics.
   userMedicalSpecialty: import.meta.env.VITE_USER_MEDICAL_SPECIALTY,
   // Optional (SDK 1.0.13+) — version of your HIS/EMR, sent as the `x-his-version` header.
@@ -28,17 +32,34 @@ type SdkStatus = 'loading' | 'ready' | 'error';
 class ConfigError extends Error {}
 
 /**
- * 1 of 3 — the configuration (API key, base URL). Here it comes from `.env`, so
- * it only has to be checked; in a real EMR this is the request to your own
- * backend. Never render <Omniscribe> with an empty or undefined `apikey` — the
- * SDK cannot connect with it.
+ * 1 of 3 — the configuration (API key, base URL, user and patient ids). Here
+ * it comes from `.env`, so it only has to be checked; in a real EMR this is the
+ * request to your own backend. Never render <Omniscribe> with an empty,
+ * undefined or placeholder `apikey` / `userid` / `patientid` — the SDK cannot
+ * connect with them. `VITE_BASE_URL` is optional, so it is not checked.
  */
 async function loadConfig() {
-  if (typeof config.apiKey !== 'string' || config.apiKey.trim() === '') {
-    throw new ConfigError('Missing required configuration: VITE_API_KEY. Copy .env.example to .env and add your credentials.');
+  const required = {
+    VITE_API_KEY: config.apiKey,
+    VITE_USER_ID: config.userId,
+    VITE_PATIENT_ID: config.patientId,
+  };
+  const names = Object.keys(required) as Array<keyof typeof required>;
+
+  const missing = names.filter((name) => {
+    const value = required[name];
+    return typeof value !== 'string' || value.trim() === '';
+  });
+  if (missing.length > 0) {
+    throw new ConfigError(`Missing required configuration: ${missing.join(', ')}. Copy .env.example to .env and add your credentials.`);
   }
-  if (config.apiKey === 'YOUR_API_KEY') {
-    throw new ConfigError('Placeholder credentials detected for: VITE_API_KEY. Copy .env.example to .env and replace placeholder values with your credentials.');
+
+  // The values `.env.example` ships with
+  const placeholders = ['YOUR_API_KEY', 'YOUR_USER_ID', 'YOUR_PATIENT_ID', 'YOUR_TEMPLATE_ID'];
+  const invalid: string[] = names.filter((name) => placeholders.includes(required[name]));
+  if (placeholders.includes(config.templateId)) invalid.push('VITE_TEMPLATE_ID');
+  if (invalid.length > 0) {
+    throw new ConfigError(`Placeholder credentials detected for: ${invalid.join(', ')}. Copy .env.example to .env and replace placeholder values with your credentials.`);
   }
 }
 
@@ -93,9 +114,9 @@ function App() {
   const [debug, setDebug] = useState(import.meta.env.VITE_DEBUG === 'true');
   const [template, setTemplate] = useState({ ...TEMPLATE_CONFIG });
   const [patientData, setPatientData] = useState({ ...DEFAULT_PATIENT_DATA });
-  const [templateId, setTemplateId] = useState('100-sofia-sdk-react-template');
-  const [userId, setUserId] = useState('react-test-user');
-  const [patientId, setPatientId] = useState('react-test-patient');
+  const [templateId, setTemplateId] = useState<string>(config.templateId || '');
+  const [userId, setUserId] = useState<string>(config.userId || '');
+  const [patientId, setPatientId] = useState<string>(config.patientId || '');
 
   // Template editor
   const [isEditingTemplate, setIsEditingTemplate] = useState(false);
