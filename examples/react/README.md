@@ -29,9 +29,17 @@ cp .env.example .env
 # VITE_BASE_URL is optional — Omniloy tells you whether your key needs it.
 VITE_API_KEY='your-api-key'
 VITE_BASE_URL='https://api.example.com/v1'
+VITE_USER_ID='your-user-id'
+VITE_PATIENT_ID='your-patient-id'
+VITE_TEMPLATE_ID='your-template-id'
 VITE_DEBUG=true
+VITE_IS_OPEN=true
 VITE_SIMULATED_PATIENT_DATA_DELAY_MS=1500
 ```
+
+> **`VITE_USER_ID`, `VITE_PATIENT_ID` and `VITE_TEMPLATE_ID`** are the initial values of `userid`, `patientid` and `templateid`; the dev console can change them at runtime. `VITE_API_KEY`, `VITE_USER_ID` and `VITE_PATIENT_ID` are required: if one is missing or still a placeholder, the example shows an error instead of mounting the SDK. Without `VITE_TEMPLATE_ID` the SDK runs in chat-only mode.
+>
+> **`VITE_IS_OPEN`**: the widget starts open unless this is set to `false`.
 
 > **`VITE_SIMULATED_PATIENT_DATA_DELAY_MS`** only exists in this example: it delays the (simulated) patient data request so you can see the loading state described in [Wait before mounting](#wait-before-mounting-loading-state). Set it to `0` to load immediately.
 >

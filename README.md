@@ -39,8 +39,11 @@ Quick examples showing how to integrate **Sofia SDK** (`@omniloy/sofia-sdk`) int
    # React — copy the example env file
    cp .env.example .env
 
-   # Vanilla TS / AngularJS — copy the example env file
+   # Vanilla TS — copy the example env file
    cp public/assets/environment.example.json public/assets/environment.json
+
+   # AngularJS — copy the example env file
+   cp src/assets/environment.example.json src/assets/environment.json
 
    # Angular — copy the example env file
    cp environment.example.ts environment.ts
@@ -49,7 +52,9 @@ Quick examples showing how to integrate **Sofia SDK** (`@omniloy/sofia-sdk`) int
 4. **Run:**
    ```bash
    npm install
-   npm start
+
+   npm run dev   # React (http://localhost:5174), Vanilla TS (http://localhost:5173), AngularJS (http://localhost:8000)
+   npm start     # Angular (http://localhost:4200)
    ```
 
 ## Configuration
