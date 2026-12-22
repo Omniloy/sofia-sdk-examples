@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [vanilla-ts, react, angular]
+        example: [vanilla-ts, react, angular, angular-dynamic-template]
     defaults:
       run:
         working-directory: examples/${{ matrix.example }}
@@ -35,7 +35,7 @@ jobs:
 
       # environment.ts is gitignored; the build only needs it to exist.
       - name: Create the Angular environment file
-        if: matrix.example == 'angular'
+        if: startsWith(matrix.example, 'angular')
         run: cp environment.example.ts environment.ts
 
       - run: npm run build

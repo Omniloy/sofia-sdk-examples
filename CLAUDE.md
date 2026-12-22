@@ -16,10 +16,11 @@ Each example is independent (no monorepo workspaces). Always `cd` into the examp
 | `examples/angular` | `npm install` | `npm start` (ng serve) | `npm run build` | 4200 |
 | `examples/angularjs` | `npm install` | `npm run dev` (http-server) | N/A (static files) | 8000 |
 | `examples/react` | `npm install` | `npm run dev` (vite) | `npm run build` (tsc + vite) | 5174 |
+| `examples/angular-dynamic-template` | `npm install` | `npm start` (ng serve) | `npm run build` | 4201 |
 
-Angular also has `npm test` (Karma). The other examples have no test suites.
+Both Angular examples have `npm test` (Karma; `npx ng test --watch=false --browsers=ChromeHeadless` for one run). The other examples have no test suites.
 
-CI (`.github/workflows/examples.yml`) runs `npm ci && npm run build` on Linux for `vanilla-ts`, `react` and `angular` on every pull request. Lockfiles must resolve on Linux too: keep every platform's optional packages (`@rollup/rollup-*`, `@esbuild/*`) in `package-lock.json`.
+CI (`.github/workflows/examples.yml`) runs `npm ci && npm run build` on Linux for `vanilla-ts`, `react`, `angular` and `angular-dynamic-template` on every pull request. Lockfiles must resolve on Linux too: keep every platform's optional packages (`@rollup/rollup-*`, `@esbuild/*`) in `package-lock.json`.
 
 Root-level scripts (run from repo root):
 - `npm run security` — runs both Trivy vulnerability scan and GitLeaks secret detection
@@ -36,6 +37,15 @@ Three examples integrate the `<sofia-sdk>` web component; the React example uses
 > **Custom element registration (vanilla-ts & angular):** the SDK package ships `"sideEffects": false`, so a bare `import '@omniloy/sofia-sdk'` gets tree-shaken out of production builds and `<sofia-sdk>` never registers. Both bundled examples import the `SofiaSDK` constructor in their entry point and call `customElements.define('sofia-sdk', SofiaSDK)` behind a `customElements.get` guard. A local `src/sofia-sdk.d.ts` declares the module because the package's root `exports` entry has no `types` condition.
 - **angularjs**: AngularJS controller (`MainController`) in `src/app/controllers/MainController.js` with `$scope` bindings. Config loaded via `$http.get('assets/environment.json')`. SDK loaded from CDN via `<script>` tag (pinned to an exact version — currently `@1.1.1`, never `@latest`; no bundler, and no npm dependency on the SDK: `package.json` only has `http-server`). The controller creates `<sofia-sdk>` with `document.createElement`, configures it and appends it to `#sofia-mount` (no `ng-if`, no retry-by-delay).
 - **react**: React 19 functional component (`App`) in `src/App.tsx` that renders the `<Omniscribe>` React component from `@omniloy/sofia-sdk/react` (plus `@omniloy/sofia-sdk/react/index.css`) with props and `useState`/`useCallback` — no custom element. Config read from `import.meta.env.VITE_*` (`.env`), including the initial `userid` / `patientid` / `templateid` (`VITE_USER_ID`, `VITE_PATIENT_ID`, `VITE_TEMPLATE_ID`). Vite bundles the SDK.
+
+### Dynamic template example (`examples/angular-dynamic-template`)
+
+Not a dev playground like the other four: a small HIS that generates the `template` at runtime and lets the implementation team adjust it. It is exempt from the "UI Consistency" section and the dev console checklist below.
+
+- `src/app/template/` — framework-free core: `generate-template.ts` (HIS field metadata → JSON Schema), `apply-adjustment.ts` (JSON Merge Patch of the stored adjustments, `required` clean-up, full replacements and their precedence), `validate-template.ts`. `template.service.ts` composes them with signals for the open report and centre.
+- `src/app/his/` — the simulated HIS: field model, catalogs, report types, centres, async requests with a delay (`simulatedHisDelayMs`).
+- `src/app/ui/sofia-host.component.ts` — mounts `<sofia-sdk>` imperatively: `document.createElement`, attributes and callbacks set, then appended. It mounts only after the element registration, the configuration, the HIS metadata, the patient data, the ids from the HIS and a template without errors; any change of the template, its id, the user or the patient unmounts and loads again. `userid`, `patientid` and `templateid` are HIS data, never values of the environment `sdk` block: all three come from `src/app/his/his-data.ts` (the logged-in user, the open patient, and one template id per report type and centre, built by `templateIdFor`). The environment file only has the API key and options. `sofia-host.component.spec.ts` checks this with a fake element — keep it passing.
+- The form and the template come from the same field definitions; a report is applied to the form by field key.
 
 ### Configuration Flow
 
@@ -146,7 +156,7 @@ Each example has an environment **example** file with placeholder values (the ac
 | Example | Example file | Actual file (gitignored) |
 |---|---|---|
 | `vanilla-ts` | `public/assets/environment.example.json` | `public/assets/environment.json` |
-| `angular` | `environment.example.ts` | `environment.ts` |
+| `angular`, `angular-dynamic-template` | `environment.example.ts` | `environment.ts` |
 | `angularjs` | `src/assets/environment.example.json` | `src/assets/environment.json` |
 | `react` | `.env.example` | `.env` |
 

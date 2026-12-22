@@ -10,6 +10,7 @@
 
 - [ ] Vanilla TypeScript (`examples/vanilla-ts`)
 - [ ] Angular (`examples/angular`)
+- [ ] Angular · Dynamic template (`examples/angular-dynamic-template`)
 - [ ] AngularJS (`examples/angularjs`)
 - [ ] Root / CI / docs
 

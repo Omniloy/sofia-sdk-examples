@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- New example `examples/angular-dynamic-template`: a small HIS that builds the SofIA `template` at runtime from its own field definitions (control type → data type, catalogs → `enum`, mandatory flag → `required`), with an adjustment layer for the implementation team (JSON Merge Patch per report type and per centre, or a full replacement), validation before use, and `<sofia-sdk>` mounted only once the template is built and the patient data has arrived. Added to the CI build and to Dependabot
+
 ## [1.1.1] - 2026-11-24
 
 ### Added
