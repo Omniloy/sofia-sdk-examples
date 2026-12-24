@@ -252,6 +252,32 @@ describe('validateTemplate', () => {
     ]);
   });
 
+  it('checks the entries of a list like a field: enum, type and nested lists', () => {
+    const list = (items: JsonObject): JsonObject => ({ type: 'array', description: 'x', items });
+    const issues = errors({
+      type: 'object',
+      properties: {
+        empty_enum: list({ type: 'string', enum: [] }),
+        repeated: list({ type: 'string', enum: ['a', 'a'] }),
+        bad_type: list({ type: 'text' }),
+        list_of_lists: list({ type: 'array', items: { type: 'string', enum: [] } }),
+        fine: list({ type: 'string', enum: ['a', 'b'] }),
+      },
+    });
+    check(issues.map((issue) => issue.path)).toEqual([
+      'empty_enum[]', 'repeated[]', 'bad_type[]', 'list_of_lists[][]',
+    ]);
+  });
+
+  it('asks for a description of the list, not of its entries', () => {
+    const issues = validateTemplate({
+      $schema: 'x',
+      type: 'object',
+      properties: { a: { type: 'array', description: 'x', items: { type: 'string' } } },
+    });
+    check(issues).toEqual([]);
+  });
+
   it('warns, without failing, about a field with no description', () => {
     const issues = validateTemplate({
       $schema: 'x', type: 'object', properties: { a: { type: 'string' } },

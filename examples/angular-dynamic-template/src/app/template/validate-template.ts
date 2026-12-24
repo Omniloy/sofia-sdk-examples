@@ -52,7 +52,8 @@ export function validateTemplate(template: JsonObject): TemplateIssue[] {
     }
   };
 
-  const checkField = (node: Json, path: string) => {
+  /** `isItems`: the node is the "items" of a list, which needs no description of its own. */
+  const checkField = (node: Json, path: string, isItems = false) => {
     if (!isObject(node)) {
       error(path, 'A field must be an object with at least a "type".');
       return;
@@ -62,7 +63,8 @@ export function validateTemplate(template: JsonObject): TemplateIssue[] {
       error(path, `Unknown or missing "type" (${JSON.stringify(type ?? null)}).`);
       return;
     }
-    if (typeof node['description'] !== 'string' || node['description'].trim() === '') {
+    const described = typeof node['description'] === 'string' && node['description'].trim() !== '';
+    if (!isItems && !described) {
       warning(path, 'No "description": SofIA only has the field name to go on.');
     }
     const values = node['enum'];
@@ -74,15 +76,11 @@ export function validateTemplate(template: JsonObject): TemplateIssue[] {
       }
     }
     if (type === 'object') checkObject(node, path);
+    // The entries of a list get the same checks as a field: type, enum, nesting
     if (type === 'array') {
       const items = node['items'];
-      if (!isObject(items)) {
-        error(path, 'A list needs "items" describing each entry.');
-      } else if (items['type'] === 'object') {
-        checkObject(items, `${path}[]`);
-      } else if (typeof items['type'] !== 'string' || !TYPES.includes(items['type'])) {
-        error(`${path}[]`, 'Unknown or missing "type" in "items".');
-      }
+      if (!isObject(items)) error(path, 'A list needs "items" describing each entry.');
+      else checkField(items, `${path}[]`, true);
     }
   };
 

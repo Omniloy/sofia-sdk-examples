@@ -280,6 +280,11 @@ export class TemplateConfigComponent {
     const value = this.templates.entry(this.scope())[this.mode()];
     return value ? JSON.stringify(value, null, 2) : '';
   });
+  /** Where Save writes the draft: report (and centre, in the centre scope) + mode. */
+  readonly draftTarget = computed(() => {
+    const centreId = this.scope() === 'centre' ? this.his.centreId() : undefined;
+    return `${scopeKey(this.his.reportTypeId(), centreId)}#${this.mode()}`;
+  });
   readonly dirty = computed(() => this.draft().trim() !== this.savedText().trim());
 
   /** The draft as JSON. An empty draft means "nothing for this scope". */
@@ -344,7 +349,10 @@ export class TemplateConfigComponent {
     readonly templates: TemplateService
   ) {
     // Another scope, mode, report or centre — or a save: show what is stored.
+    // The place the draft would be saved to is tracked on its own: two places
+    // with the same stored text (both empty, say) must not share a draft.
     effect(() => {
+      this.draftTarget();
       const saved = this.savedText();
       untracked(() => this.draft.set(saved));
     });

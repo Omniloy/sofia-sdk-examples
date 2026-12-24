@@ -55,6 +55,10 @@ import { isObject, Json, JsonObject } from '../template/json';
         </label>
       }
       @case ('catalog') {
+        <!-- An empty catalog is free text in the template, so it is free text here too -->
+        @if (options().length === 0) {
+          <input class="input" type="text" [value]="text()" (input)="emitText($event)" />
+        } @else {
         <select class="input" (change)="emitText($event)">
           <option value="" [selected]="text() === ''">—</option>
           <!-- A value the catalog does not have is shown, not silently dropped -->
@@ -65,6 +69,7 @@ import { isObject, Json, JsonObject } from '../template/json';
             <option [value]="option" [selected]="option === text()">{{ option }}</option>
           }
         </select>
+        }
       }
       @case ('catalog-multi') {
         <div class="chips">
@@ -79,10 +84,23 @@ import { isObject, Json, JsonObject } from '../template/json';
             </label>
           }
           @for (extra of offCatalog(); track extra) {
-            <label class="chip chip-on chip-warn" title="Not in the catalog">
+            <label
+              class="chip chip-on"
+              [class.chip-warn]="options().length > 0"
+              [title]="options().length > 0 ? 'Not in the catalog' : 'Click to remove'"
+            >
               <input type="checkbox" checked (change)="toggleOption(extra)" />
               {{ extra }}
             </label>
+          }
+          <!-- An empty catalog is a list of free text in the template -->
+          @if (options().length === 0) {
+            <input
+              class="input input-short"
+              type="text"
+              placeholder="Type a value, press Enter"
+              (keydown.enter)="addFreeValue($event)"
+            />
           }
         </div>
       }
@@ -180,6 +198,14 @@ export class FieldControlComponent {
     this.valueChange.emit(
       selected.includes(option) ? selected.filter((v) => v !== option) : [...selected, option]
     );
+  }
+
+  addFreeValue(event: Event) {
+    event.preventDefault();
+    const input = event.target as HTMLInputElement;
+    const value = input.value.trim();
+    input.value = '';
+    if (value && !this.selected().includes(value)) this.valueChange.emit([...this.selected(), value]);
   }
 
   setInGroup(key: string, value: Json) {
