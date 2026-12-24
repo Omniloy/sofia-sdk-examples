@@ -1,6 +1,6 @@
 # Sofia SDK Examples
 
-![Examples](https://img.shields.io/badge/Examples-4-orange)
+![Examples](https://img.shields.io/badge/Examples-5-orange)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![SDK Version](https://img.shields.io/badge/SDK-v1.1.1-blue)
 
@@ -14,6 +14,7 @@ Quick examples showing how to integrate **Sofia SDK** (`@omniloy/sofia-sdk`) int
 | **Vanilla TypeScript** | Plain TypeScript with Vite | [`/examples/vanilla-ts`](./examples/vanilla-ts/) |
 | **Angular** | Angular 19+ integration | [`/examples/angular`](./examples/angular/) |
 | **AngularJS** | Legacy AngularJS support | [`/examples/angularjs`](./examples/angularjs/) |
+| **Angular · Dynamic template** | A HIS that builds the template at runtime from its field definitions, with an adjustment layer for the implementation team | [`/examples/angular-dynamic-template`](./examples/angular-dynamic-template/) |
 
 ## Prerequisites
 
@@ -45,7 +46,7 @@ Quick examples showing how to integrate **Sofia SDK** (`@omniloy/sofia-sdk`) int
    # AngularJS — copy the example env file
    cp src/assets/environment.example.json src/assets/environment.json
 
-   # Angular — copy the example env file
+   # Angular and Angular · Dynamic template — copy the example env file
    cp environment.example.ts environment.ts
    ```
 
@@ -54,7 +55,7 @@ Quick examples showing how to integrate **Sofia SDK** (`@omniloy/sofia-sdk`) int
    npm install
 
    npm run dev   # React (http://localhost:5174), Vanilla TS (http://localhost:5173), AngularJS (http://localhost:8000)
-   npm start     # Angular (http://localhost:4200)
+   npm start     # Angular (http://localhost:4200), Angular · Dynamic template (http://localhost:4201)
    ```
 
 ## Configuration
@@ -88,7 +89,7 @@ Each example has an `.example` file you copy and fill in:
 |---|---|---|
 | React | `.env.example` | `.env` |
 | Vanilla TS | `public/assets/environment.example.json` | `public/assets/environment.json` |
-| Angular | `environment.example.ts` | `environment.ts` |
+| Angular, Angular · Dynamic template | `environment.example.ts` | `environment.ts` |
 | AngularJS | `src/assets/environment.example.json` | `src/assets/environment.json` |
 
 ### Required Parameters

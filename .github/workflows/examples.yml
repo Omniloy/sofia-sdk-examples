@@ -1,0 +1,41 @@
+name: Examples
+
+# Clean install and production build of every example on Linux, so a lockfile
+# that only resolves on the author's machine is caught before it is merged.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.example }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [vanilla-ts, react, angular, angular-dynamic-template]
+    defaults:
+      run:
+        working-directory: examples/${{ matrix.example }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/${{ matrix.example }}/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      # environment.ts is gitignored; the build only needs it to exist.
+      - name: Create the Angular environment file
+        if: startsWith(matrix.example, 'angular')
+        run: cp environment.example.ts environment.ts
+
+      - run: npm run build
